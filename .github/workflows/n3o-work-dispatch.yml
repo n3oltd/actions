@@ -161,6 +161,34 @@ jobs:
             --title "$PR_TITLE" \
             --body "$PR_BODY"
 
+  release-steps:
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.repository.private &&
+      github.event.pull_request.merged != true
+    runs-on: n3o-github-runner
+    concurrency:
+      group: work-release-steps-${{ github.repository }}-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+
+    steps:
+      - name: setup dotnet + n3o cli
+        uses: n3oltd/actions/.github/actions/n3o-dotnet-cli-setup@main
+        with:
+          access-token: ${{ secrets.GH_PAT }}
+          azure-client-id: ${{ secrets.N3O_CLI_AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.N3O_CLI_AZURE_CLIENT_SECRET }}
+          azure-tenant-id: ${{ secrets.N3O_CLI_AZURE_TENANT_ID }}
+
+      - name: check the release steps
+        env:
+          AZURE_TENANT_ID: ${{ secrets.N3O_CLI_AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.N3O_CLI_AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.N3O_CLI_AZURE_CLIENT_SECRET }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          n3o work check-release-steps --body "$PR_BODY"
+
   commit-status:
     if: >-
       github.event_name == 'push' &&
