@@ -1,8 +1,12 @@
 import { createPrivateKey, sign } from "node:crypto";
 import { readFileSync } from "node:fs";
 
-const { SERVICE_ACCOUNT_FILE, PACKAGE_NAME, AAB, VERSION_CODE, RELEASE_NAME, TRACK, CHANGES_NOT_SENT_FOR_REVIEW, DRY_RUN } =
+const { SERVICE_ACCOUNT_FILE, PACKAGE_NAME, AAB, VERSION_CODE, RELEASE_NAME, TRACK, CHANGES_NOT_SENT_FOR_REVIEW, DRY_RUN, RELEASE_TO_TESTERS } =
   process.env;
+
+if (RELEASE_TO_TESTERS === "true" && (TRACK !== "internal" || !PACKAGE_NAME.endsWith(".vnext"))) {
+  throw new Error("Direct distribution is only for vNext packages on the internal track.");
+}
 
 const api = `https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${PACKAGE_NAME}`;
 const upload = `https://androidpublisher.googleapis.com/upload/androidpublisher/v3/applications/${PACKAGE_NAME}`;
@@ -73,38 +77,53 @@ const edit = await call("POST", `${api}/edits`, { json: {} });
 const editUrl = `${api}/edits/${edit.id}`;
 let committed = false;
 
-try {
+const publish = RELEASE_TO_TESTERS === "true";
+const trackUrl = `${editUrl}/tracks/${TRACK}`;
+
+async function updateRelease() {
   const { bundles = [] } = await call("GET", `${editUrl}/bundles`);
-
-  if (bundles.some((bundle) => String(bundle.versionCode) === VERSION_CODE)) {
-    result({ result: "held" });
-  } else {
-    const bundle = await call("POST", `${upload}/edits/${edit.id}/bundles?uploadType=media`, {
-      body: readFileSync(AAB),
-      contentType: "application/octet-stream",
-    });
-
-    if (String(bundle.versionCode) !== VERSION_CODE) {
-      throw new Error(`Play read the bundle as version code ${bundle.versionCode}, not ${VERSION_CODE}`);
-    }
-
-    const track = await call("GET", `${editUrl}/tracks/${TRACK}`);
-    const kept = (track.releases ?? []).filter((release) => release.status !== "draft");
-    const replaced = (track.releases ?? []).filter((release) => release.status === "draft").map((release) => release.name);
-
-    await call("PUT", `${editUrl}/tracks/${TRACK}`, {
-      json: { track: TRACK, releases: [...kept, { name: RELEASE_NAME, versionCodes: [VERSION_CODE], status: "draft" }] },
-    });
-
-    if (DRY_RUN === "true") {
-      await call("POST", `${editUrl}:validate`);
-      result({ result: "dry-run", sha256: bundle.sha256, replaced });
-    } else {
-      await call("POST", `${editUrl}:commit?changesNotSentForReview=${CHANGES_NOT_SENT_FOR_REVIEW === "true"}`);
-      committed = true;
-      result({ result: "uploaded", sha256: bundle.sha256, replaced });
-    }
+  const existing = bundles.find(({ versionCode }) => String(versionCode) === VERSION_CODE);
+  if (existing && !publish) {
+    return { result: "held" };
   }
+
+  const track = await call("GET", trackUrl);
+  const current = track.releases ?? [];
+  if (publish && current.some(({ status, versionCodes }) =>
+    status === "completed" &&
+    versionCodes.some((versionCode) => Number(versionCode) >= Number(VERSION_CODE)),
+  )) {
+    return { result: "held" };
+  }
+
+  const bundle = existing ?? await call("POST", `${upload}/edits/${edit.id}/bundles?uploadType=media`, {
+    body: readFileSync(AAB),
+    contentType: "application/octet-stream",
+  });
+  if (String(bundle.versionCode) !== VERSION_CODE) {
+    throw new Error(`Play read the bundle as version code ${bundle.versionCode}, not ${VERSION_CODE}`);
+  }
+
+  const status = publish ? "completed" : "draft";
+  const keep = (release) => !publish && release.status !== "draft";
+  const kept = current.filter(keep);
+  const replaced = current.filter((release) => !keep(release)).map((release) => release.name);
+  await call("PUT", trackUrl, {
+    json: { track: TRACK, releases: [...kept, { name: RELEASE_NAME, versionCodes: [VERSION_CODE], status }] },
+  });
+
+  if (DRY_RUN === "true") {
+    await call("POST", `${editUrl}:validate`);
+    return { result: "dry-run", sha256: bundle.sha256, replaced };
+  }
+
+  await call("POST", `${editUrl}:commit?changesNotSentForReview=${CHANGES_NOT_SENT_FOR_REVIEW === "true"}`);
+  committed = true;
+  return { result: "uploaded", status, sha256: bundle.sha256, replaced };
+}
+
+try {
+  result(await updateRelease());
 } finally {
   if (!committed) {
     await call("DELETE", editUrl);

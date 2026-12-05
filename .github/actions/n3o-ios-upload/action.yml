@@ -30,6 +30,10 @@ inputs:
   issuer-id-file:
     description: A file holding the key's issuer ID.
     required: true
+  testflight-group:
+    description: An internal TestFlight group to distribute a preview build to after processing.
+    required: false
+    default: ''
   wait-minutes:
     description: How long to wait for App Store Connect to list an uploaded build.
     required: false
@@ -65,6 +69,7 @@ runs:
         KEY_ID_FILE: ${{ inputs.key-id-file }}
         ISSUER_ID_FILE: ${{ inputs.issuer-id-file }}
         WAIT_MINUTES: ${{ inputs.wait-minutes }}
+        TESTFLIGHT_GROUP: ${{ inputs.testflight-group }}
         DRY_RUN: ${{ inputs.dry-run }}
       run: |
         set -euo pipefail
@@ -94,6 +99,9 @@ runs:
         held=$(node "$store" find "$BUNDLE_ID" "$MARKETING_VERSION" "$BUILD_NUMBER")
 
         if [ "$(jq -r '.id // empty' <<< "$held")" != "" ]; then
+          if [ -n "$TESTFLIGHT_GROUP" ] && [ "$DRY_RUN" != "true" ]; then
+            held=$(node "$store" wait "$BUNDLE_ID" "$MARKETING_VERSION" "$BUILD_NUMBER" "$WAIT_MINUTES" "$TESTFLIGHT_GROUP")
+          fi
           {
             echo "result=held"
             echo "build-id=$(jq -r .id <<< "$held")"
@@ -207,7 +215,7 @@ runs:
           exit 0
         fi
 
-        build=$(node "$store" wait "$BUNDLE_ID" "$MARKETING_VERSION" "$BUILD_NUMBER" "$WAIT_MINUTES")
+        build=$(node "$store" wait "$BUNDLE_ID" "$MARKETING_VERSION" "$BUILD_NUMBER" "$WAIT_MINUTES" "$TESTFLIGHT_GROUP")
 
         {
           echo "result=uploaded"

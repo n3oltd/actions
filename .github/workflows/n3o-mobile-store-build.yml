@@ -48,9 +48,13 @@ on:
         type: string
         default: ''
       ota-target:
-        description: The deployment target whose latest release names the bundle version and commit the builds embed.
+        description: The deployment target that supplied the bundle for a regular store build.
         type: string
-        required: true
+        default: ''
+      preview-sha:
+        description: A vnext commit to build and distribute only to internal preview apps.
+        type: string
+        default: ''
       twins:
         description: >-
           A JSON array of the apps to build, each {name, listings?, ios?, android?}. listings is
@@ -165,13 +169,41 @@ jobs:
       - if: ${{ !inputs.dry-run }}
         uses: n3oltd/actions/.github/actions/n3o-main-only@main
 
+      - if: inputs.preview-sha != ''
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.preview-sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
       - id: twins
         name: list the builds
         env:
           TWINS: ${{ inputs.twins }}
           PLATFORM: ${{ inputs.platform }}
+          PREVIEW_SHA: ${{ inputs.preview-sha }}
+          OTA_TARGET: ${{ inputs.ota-target }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+
+          if [ -n "$PREVIEW_SHA" ]; then
+            if [ -n "$OTA_TARGET" ] || [ "$PREVIEW_SHA" != "$(git rev-parse HEAD)" ] ||
+               ! gh api "repos/$GITHUB_REPOSITORY/rules/branches/vnext" | jq -e 'any(.[]; .type == "pull_request" and .parameters.required_approving_review_count > 0)' > /dev/null ||
+               ! git merge-base --is-ancestor "$PREVIEW_SHA" origin/vnext ||
+               ! jq -e 'length > 0 and all(.[];
+                 .name == "vnext" and
+                 (.ios == null or
+                   ((.ios.bundleId | endswith(".vnext")) and
+                    (.ios.testflightGroup | type == "string" and length > 0))) and
+                 (.android == null or (.android.packageName | endswith(".vnext"))))' <<< "$TWINS" > /dev/null; then
+              echo "::error::an internal preview needs a vnext commit and vnext app IDs"
+              exit 1
+            fi
+          elif [ -z "$OTA_TARGET" ]; then
+            echo "::error::the store build needs an upstream OTA target"
+            exit 1
+          fi
 
           case "$PLATFORM" in
             ios|android|both) ;;
@@ -185,47 +217,6 @@ jobs:
               echo "$platform=[]"
             fi
           done >> "$GITHUB_OUTPUT"
-
-      - id: bundle
-        name: read the bundle the upstream target released
-        env:
-          GH_TOKEN: ${{ secrets.deployments-read-token }}
-          OTA_TARGET: ${{ inputs.ota-target }}
-          RUN_SHA: ${{ github.sha }}
-          DRY_RUN: ${{ inputs.dry-run }}
-        run: |
-          set -euo pipefail
-
-          if ! release=$(gh api "repos/n3oltd/deployments/contents/releases/$OTA_TARGET/latest/release.json" -H 'Accept: application/vnd.github.raw'); then
-            echo "::error::$OTA_TARGET has no release to take the bundle from"
-            exit 1
-          fi
-
-          version=$(jq -r '.source.identifier // empty' <<< "$release")
-          commit=$(jq -r '.source.commitSha // empty' <<< "$release")
-
-          if [ -z "$version" ] || [ -z "$commit" ]; then
-            echo "::error::$OTA_TARGET's latest release names no bundle version and commit"
-            exit 1
-          fi
-
-          if [ "$DRY_RUN" != true ] && ! git merge-base --is-ancestor "$commit" origin/main 2> /dev/null; then
-            echo "::error::$OTA_TARGET released $version from $commit, which is not on main"
-            exit 1
-          fi
-
-          if [ "$commit" = "$RUN_SHA" ]; then
-            source=.
-          else
-            source=n3o-bundle-source
-            echo "$OTA_TARGET released $version from $commit; the bundle is built from that commit" >> "$GITHUB_STEP_SUMMARY"
-          fi
-
-          {
-            echo "version=$version"
-            echo "commit=$commit"
-            echo "source=$source"
-          } >> "$GITHUB_OUTPUT"
 
       - id: version
         name: number the builds
@@ -256,6 +247,59 @@ jobs:
           {
             echo "marketing=$marketing"
             echo "build=$RUN_NUMBER"
+          } >> "$GITHUB_OUTPUT"
+
+      - id: bundle
+        name: resolve the bundle to embed
+        env:
+          GH_TOKEN: ${{ secrets.deployments-read-token }}
+          OTA_TARGET: ${{ inputs.ota-target }}
+          RUN_SHA: ${{ inputs.preview-sha || github.sha }}
+          PREVIEW_SHA: ${{ inputs.preview-sha }}
+          BUILD_VERSION: ${{ steps.version.outputs.marketing }}.${{ steps.version.outputs.build }}
+          DRY_RUN: ${{ inputs.dry-run }}
+        run: |
+          set -euo pipefail
+
+          if [ -n "$PREVIEW_SHA" ]; then
+            {
+              echo "version=$BUILD_VERSION"
+              echo "commit=$PREVIEW_SHA"
+              echo "source=."
+            } >> "$GITHUB_OUTPUT"
+            echo "Embedding preview bundle $BUILD_VERSION from $PREVIEW_SHA." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          if ! release=$(gh api "repos/n3oltd/deployments/contents/releases/$OTA_TARGET/latest/release.json" -H 'Accept: application/vnd.github.raw'); then
+            echo "::error::$OTA_TARGET has no release to take the bundle from"
+            exit 1
+          fi
+
+          version=$(jq -r '.source.identifier // empty' <<< "$release")
+          commit=$(jq -r '.source.commitSha // empty' <<< "$release")
+
+          if [ -z "$version" ] || [ -z "$commit" ]; then
+            echo "::error::$OTA_TARGET's latest release names no bundle version and commit"
+            exit 1
+          fi
+
+          if [ "$DRY_RUN" != true ] && ! git merge-base --is-ancestor "$commit" origin/main 2> /dev/null; then
+            echo "::error::$OTA_TARGET released $version from $commit, which is not on main"
+            exit 1
+          fi
+
+          if [ "$commit" = "$RUN_SHA" ]; then
+            source=.
+          else
+            source=n3o-bundle-source
+            echo "$OTA_TARGET released $version from $commit; the bundle is built from that commit" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          {
+            echo "version=$version"
+            echo "commit=$commit"
+            echo "source=$source"
           } >> "$GITHUB_OUTPUT"
 
       - uses: n3oltd/actions/.github/actions/n3o-node-setup@main
@@ -306,7 +350,7 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: n3o-mobile-store-build-bundle
+          name: n3o-mobile-store-build-bundle-${{ inputs.product }}
           path: ${{ steps.bundle.outputs.source }}/${{ inputs.app-path }}/${{ inputs.output-path }}
           include-hidden-files: true
           if-no-files-found: error
@@ -338,6 +382,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ inputs.preview-sha || github.sha }}
           persist-credentials: false
 
       - name: select Xcode
@@ -368,7 +413,7 @@ jobs:
 
       - uses: actions/download-artifact@v8
         with:
-          name: n3o-mobile-store-build-bundle
+          name: n3o-mobile-store-build-bundle-${{ inputs.product }}
           path: ${{ inputs.app-path }}/${{ inputs.output-path }}
 
       - if: inputs.native-artifact != ''
@@ -421,6 +466,7 @@ jobs:
           key-file: ${{ steps.credentials.outputs.directory }}/key
           key-id-file: ${{ steps.credentials.outputs.directory }}/key-id
           issuer-id-file: ${{ steps.credentials.outputs.directory }}/issuer-id
+          testflight-group: ${{ matrix.twin.ios.testflightGroup }}
           dry-run: ${{ inputs.dry-run }}
 
       - if: inputs.listings-artifact != '' && matrix.twin.listings && steps.upload.outputs.result != 'dry-run'
@@ -452,7 +498,7 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: n3o-mobile-store-build-result-ios-${{ matrix.twin.ios.bundleId }}
+          name: n3o-mobile-store-build-result-${{ inputs.product }}-ios-${{ matrix.twin.ios.bundleId }}
           path: ${{ runner.temp }}/result/result.json
           retention-days: 1
 
@@ -482,6 +528,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ inputs.preview-sha || github.sha }}
           persist-credentials: false
 
       - uses: n3oltd/actions/.github/actions/n3o-node-setup@main
@@ -510,7 +557,7 @@ jobs:
 
       - uses: actions/download-artifact@v8
         with:
-          name: n3o-mobile-store-build-bundle
+          name: n3o-mobile-store-build-bundle-${{ inputs.product }}
           path: ${{ inputs.app-path }}/${{ inputs.output-path }}
 
       - if: inputs.native-artifact != ''
@@ -561,6 +608,7 @@ jobs:
           release-name: ${{ env.MARKETING_VERSION }} (${{ env.BUILD_NUMBER }})
           service-account-file: ${{ steps.credentials.outputs.directory }}/service-account
           changes-not-sent-for-review: ${{ matrix.twin.android.changesNotSentForReview == true }}
+          release-to-testers: ${{ inputs.preview-sha != '' }}
           dry-run: ${{ inputs.dry-run }}
 
       - if: inputs.listings-artifact != '' && matrix.twin.listings && steps.upload.outputs.result != 'dry-run'
@@ -592,7 +640,7 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: n3o-mobile-store-build-result-android-${{ matrix.twin.android.packageName }}
+          name: n3o-mobile-store-build-result-${{ inputs.product }}-android-${{ matrix.twin.android.packageName }}
           path: ${{ runner.temp }}/result/result.json
           retention-days: 1
 
@@ -608,7 +656,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          pattern: n3o-mobile-store-build-result-*
+          pattern: n3o-mobile-store-build-result-${{ inputs.product }}-*
           path: ${{ runner.temp }}/results
 
       - id: report
