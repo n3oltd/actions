@@ -29,6 +29,10 @@ inputs:
     description: Set "true" when Play refuses a commit that would send changes for review.
     required: false
     default: 'false'
+  release-to-testers:
+    description: Set "true" to release a preview on the internal track when the upload succeeds.
+    required: false
+    default: 'false'
   dry-run:
     description: Set "true" to validate the upload and commit nothing.
     required: false
@@ -53,6 +57,7 @@ runs:
         SERVICE_ACCOUNT_FILE: ${{ inputs.service-account-file }}
         CHANGES_NOT_SENT_FOR_REVIEW: ${{ inputs.changes-not-sent-for-review }}
         DRY_RUN: ${{ inputs.dry-run }}
+        RELEASE_TO_TESTERS: ${{ inputs.release-to-testers }}
       run: |
         set -euo pipefail
 
@@ -76,7 +81,7 @@ runs:
         case "$result" in
           held) line="already on Google Play, not uploaded" ;;
           dry-run) line="uploaded to a discarded edit and validated, SHA-256 $(jq -r .sha256 <<< "$outcome")" ;;
-          *) line="a draft on $TRACK, SHA-256 $(jq -r .sha256 <<< "$outcome")" ;;
+          *) line="$(jq -r .status <<< "$outcome") on $TRACK, SHA-256 $(jq -r .sha256 <<< "$outcome")" ;;
         esac
 
         replaced=$(jq -r '.replaced // [] | join(", ")' <<< "$outcome")

@@ -2,7 +2,7 @@ import { createPrivateKey, sign } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 
-const [command, bundleId, marketingVersion, buildNumber, waitMinutes] = process.argv.slice(2);
+const [command, bundleId, marketingVersion, buildNumber, waitMinutes, testflightGroup] = process.argv.slice(2);
 const { ASC_KEY_FILE, ASC_KEY_ID, ASC_ISSUER_ID } = process.env;
 
 function base64Url(value) {
@@ -21,24 +21,32 @@ function token() {
   return `${header}.${payload}.${base64Url(signature)}`;
 }
 
-async function get(path, query) {
+async function request(path, query = {}, data) {
   const url = new URL(`https://api.appstoreconnect.apple.com/v1/${path}`);
 
   for (const [name, value] of Object.entries(query)) {
     url.searchParams.set(name, value);
   }
 
-  const response = await fetch(url, { headers: { authorization: `Bearer ${token()}` } });
+  const headers = { authorization: `Bearer ${token()}` };
+  const method = data === undefined ? "GET" : "POST";
+  if (data !== undefined) headers["content-type"] = "application/json";
+
+  const response = await fetch(url, {
+    method,
+    headers,
+    body: data === undefined ? undefined : JSON.stringify({ data }),
+  });
 
   if (!response.ok) {
-    throw new Error(`GET ${url.pathname} answered ${response.status}: ${await response.text()}`);
+    throw new Error(`${method} ${url.pathname} answered ${response.status}: ${await response.text()}`);
   }
 
-  return (await response.json()).data;
+  return response.status === 204 ? undefined : (await response.json()).data;
 }
 
 async function findApp() {
-  const apps = await get("apps", { "filter[bundleId]": bundleId, "fields[apps]": "bundleId" });
+  const apps = await request("apps", { "filter[bundleId]": bundleId, "fields[apps]": "bundleId" });
   const app = apps.find((candidate) => candidate.attributes.bundleId === bundleId);
 
   if (!app) {
@@ -49,7 +57,7 @@ async function findApp() {
 }
 
 async function findBuild(appId) {
-  const builds = await get("builds", {
+  const builds = await request("builds", {
     "filter[app]": appId,
     "filter[version]": buildNumber,
     "filter[preReleaseVersion.version]": marketingVersion,
@@ -58,6 +66,34 @@ async function findBuild(appId) {
   });
 
   return builds[0] ? { id: builds[0].id, state: builds[0].attributes.processingState } : null;
+}
+
+async function distribute(appId, build) {
+  if (build.state !== "VALID") {
+    throw new Error(`App Store Connect did not accept build ${buildNumber}: ${build.state}`);
+  }
+  const groups = await request(`apps/${appId}/betaGroups`);
+  const group = groups.find(({ attributes }) =>
+    attributes.name === testflightGroup && attributes.isInternalGroup,
+  );
+  if (!group) {
+    throw new Error(`No internal TestFlight group named '${testflightGroup}' for ${bundleId}`);
+  }
+
+  const matchingBuilds = await request("builds", {
+    "filter[id]": build.id,
+    "filter[betaGroups]": group.id,
+    limit: "1",
+  });
+  if (matchingBuilds.length === 0) {
+    await request(`builds/${build.id}/relationships/betaGroups`, {}, [
+      { type: "betaGroups", id: group.id },
+    ]);
+  }
+}
+
+if (testflightGroup && !bundleId.endsWith(".vnext")) {
+  throw new Error("Direct TestFlight distribution is only for vNext bundles.");
 }
 
 const appId = await findApp();
@@ -69,7 +105,7 @@ if (command === "find") {
   const deadline = Date.now() + Number(waitMinutes) * 60_000;
   let build = await findBuild(appId);
 
-  while (!build && Date.now() < deadline) {
+  while ((!build || (testflightGroup && build.state === "PROCESSING")) && Date.now() < deadline) {
     await sleep(30_000);
     build = await findBuild(appId);
   }
@@ -78,6 +114,7 @@ if (command === "find") {
     throw new Error(`${bundleId} ${marketingVersion} (${buildNumber}) did not appear within ${waitMinutes} minutes`);
   }
 
+  if (testflightGroup) await distribute(appId, build);
   console.log(JSON.stringify(build));
 } else {
   throw new Error(`unknown command ${command}`);
