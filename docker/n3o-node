@@ -96,7 +96,7 @@ ARG OUTPUT_DIR
 # Injected here, before any stage copies the output, so the scripts that ship and the maps that
 # are uploaded carry the same IDs. Matches the pin in .github/actions/n3o-sentry-inject.
 RUN if [ -n "${VITE_SENTRY_RELEASE:-}" ] && [ -n "$(find "${OUTPUT_DIR}" -type f -name '*.map')" ]; then \
-      npx --yes @sentry/cli@3.8.0 sourcemaps inject "${OUTPUT_DIR}"; \
+      npx --yes sentry@4.0.0 sourcemap inject --allow-empty "${OUTPUT_DIR}"; \
     fi
 ARG BUILD_VERSION
 ARG COMMIT_SHA

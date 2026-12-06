@@ -36,7 +36,7 @@ runs:
         fi
 
         npm ci --prefix "$GITHUB_ACTION_PATH" --ignore-scripts --no-audit --no-fund --loglevel=error
-        "$GITHUB_ACTION_PATH/node_modules/.bin/sentry-cli" sourcemaps inject "$BUILT"
+        "$GITHUB_ACTION_PATH/node_modules/.bin/sentry" sourcemap inject --allow-empty "$BUILT"
 
         (cd "$BUILT" && find . -type f -name '*.map' -exec sh -c 'mkdir -p "$MAPS/$(dirname "$1")" && mv "$1" "$MAPS/$1"' sh {} \;)
         echo "found=true" >> "$GITHUB_OUTPUT"
