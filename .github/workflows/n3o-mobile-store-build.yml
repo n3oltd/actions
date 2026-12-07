@@ -35,8 +35,8 @@ on:
         required: true
       native-artifact:
         description: >-
-          An artifact of this run that native-command reads, downloaded into the folder
-          NATIVE_DIRECTORY names; empty downloads nothing.
+          An artifact of this run that native-command and screenshots-command read, downloaded into
+          the folder NATIVE_DIRECTORY names; empty downloads nothing.
         type: string
         default: ''
       listings-artifact:
@@ -44,13 +44,26 @@ on:
           An artifact of this run holding the files a build's listing folder carries, written after
           each twin's upload under <bundle ID>/<marketing version>-<build number>/ in the container
           its twin's listings names: over what is there after an upload, and only into an empty
-          folder when the store already held the build; empty writes nothing.
+          folder when the store already held the build; empty writes nothing. With
+          screenshots-command, the folder carries the screenshots it wrote.
         type: string
         default: ''
       native-command:
         description: >-
           Prepares the native projects for the apps being built, run in app-path in every iOS and
           Android job before the platform is synced; empty runs nothing.
+        type: string
+        default: ''
+      screenshots-command:
+        description: >-
+          Writes the store screenshots into the listing folder LISTING_DIRECTORY names, which holds
+          listings-artifact, run in app-path in screenshots-image with the web bundle in output-path,
+          before the iOS and Android jobs start; it fails the build when it fails. Needs
+          listings-artifact and screenshots-image; empty runs nothing.
+        type: string
+        default: ''
+      screenshots-image:
+        description: The container image screenshots-command runs in, holding the browser it drives.
         type: string
         default: ''
       ota-target:
@@ -189,9 +202,17 @@ jobs:
           PLATFORM: ${{ inputs.platform }}
           PREVIEW_SHA: ${{ inputs.preview-sha }}
           OTA_TARGET: ${{ inputs.ota-target }}
+          LISTINGS_ARTIFACT: ${{ inputs.listings-artifact }}
+          SCREENSHOTS_COMMAND: ${{ inputs.screenshots-command }}
+          SCREENSHOTS_IMAGE: ${{ inputs.screenshots-image }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+
+          if [ -n "$SCREENSHOTS_COMMAND" ] && { [ -z "$LISTINGS_ARTIFACT" ] || [ -z "$SCREENSHOTS_IMAGE" ]; }; then
+            echo "::error::screenshots-command needs listings-artifact and screenshots-image"
+            exit 1
+          fi
 
           if [ -n "$PREVIEW_SHA" ]; then
             if [ -n "$OTA_TARGET" ] || [ "$PREVIEW_SHA" != "$(git rev-parse HEAD)" ] ||
@@ -362,10 +383,77 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  screenshots:
+    name: screenshots ${{ inputs.product }}
+    needs: [pick, prepare]
+    if: inputs.screenshots-command != ''
+    runs-on: ${{ needs.pick.outputs.runs-on }}
+    timeout-minutes: 60
+    container:
+      image: ${{ inputs.screenshots-image }}
+      # 1001 is the runner's uid, which owns the checkout.
+      options: --user 1001
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.preview-sha || github.sha }}
+          persist-credentials: false
+
+      - uses: n3oltd/actions/.github/actions/n3o-node-setup@main
+        with:
+          node-version-file: ${{ inputs.node-version-file }}
+          registry-url: https://npm.pkg.github.com
+          scope: "@n3oltd"
+          pnpm: "true"
+
+      - name: install
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.gh-pat }}
+          INSTALL_COMMAND: ${{ inputs.install-command }}
+        run: bash -c "$INSTALL_COMMAND"
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: n3o-mobile-store-build-${{ inputs.artifact-key || inputs.product }}-bundle
+          path: ${{ inputs.app-path }}/${{ inputs.output-path }}
+
+      - if: inputs.native-artifact != ''
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.native-artifact }}
+          path: ${{ runner.temp }}/n3o-native
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.listings-artifact }}
+          path: ${{ runner.temp }}/n3o-listing
+
+      - name: write the screenshots
+        working-directory: ${{ inputs.app-path }}
+        env:
+          SCREENSHOTS_COMMAND: ${{ inputs.screenshots-command }}
+          LISTING_DIRECTORY: ${{ runner.temp }}/n3o-listing
+          NATIVE_DIRECTORY: ${{ runner.temp }}/n3o-native
+        run: bash -c "$SCREENSHOTS_COMMAND"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: n3o-mobile-store-build-${{ inputs.artifact-key || inputs.product }}-listing
+          path: ${{ runner.temp }}/n3o-listing
+          if-no-files-found: error
+          retention-days: 1
+
   ios:
     name: ios ${{ inputs.product }} ${{ matrix.twin.name }}
-    needs: prepare
-    if: needs.prepare.outputs.ios != '[]'
+    needs: [prepare, screenshots]
+    if: >-
+      !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.ios != '[]' &&
+      (needs.screenshots.result == 'success' || needs.screenshots.result == 'skipped')
     runs-on: ${{ inputs.macos-runner }}
     environment: ${{ inputs.environment }}
     timeout-minutes: 90
@@ -478,7 +566,7 @@ jobs:
       - if: inputs.listings-artifact != '' && matrix.twin.listings && steps.upload.outputs.result != 'dry-run'
         uses: actions/download-artifact@v8
         with:
-          name: ${{ inputs.listings-artifact }}
+          name: ${{ needs.screenshots.result == 'success' && format('n3o-mobile-store-build-{0}-listing', inputs.artifact-key || inputs.product) || inputs.listings-artifact }}
           path: ${{ runner.temp }}/n3o-listings
 
       - if: inputs.listings-artifact != '' && matrix.twin.listings && steps.upload.outputs.result != 'dry-run'
@@ -510,8 +598,10 @@ jobs:
 
   android:
     name: android ${{ inputs.product }} ${{ matrix.twin.name }}
-    needs: [pick, prepare]
-    if: needs.prepare.outputs.android != '[]'
+    needs: [pick, prepare, screenshots]
+    if: >-
+      !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.android != '[]' &&
+      (needs.screenshots.result == 'success' || needs.screenshots.result == 'skipped')
     runs-on: ${{ needs.pick.outputs.runs-on }}
     environment: ${{ inputs.environment }}
     timeout-minutes: 60
@@ -620,7 +710,7 @@ jobs:
       - if: inputs.listings-artifact != '' && matrix.twin.listings && steps.upload.outputs.result != 'dry-run'
         uses: actions/download-artifact@v8
         with:
-          name: ${{ inputs.listings-artifact }}
+          name: ${{ needs.screenshots.result == 'success' && format('n3o-mobile-store-build-{0}-listing', inputs.artifact-key || inputs.product) || inputs.listings-artifact }}
           path: ${{ runner.temp }}/n3o-listings
 
       - if: inputs.listings-artifact != '' && matrix.twin.listings && steps.upload.outputs.result != 'dry-run'
