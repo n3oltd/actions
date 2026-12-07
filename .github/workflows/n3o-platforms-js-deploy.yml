@@ -77,14 +77,16 @@ jobs:
 
           imported_elsewhere() {
             local file
+            local -a importers=()
 
             for file in "$dist"/*.js; do
-              if [ "$(basename "$file")" != "$1" ] && grep -q -F "\"./$1\"" "$file"; then
-                return 0
+              if [ "$file" != "$dist/$1" ]; then
+                importers+=("$file")
               fi
             done
 
-            return 1
+            [ "${#importers[@]}" -gt 0 ] &&
+              grep -q -F -e "\"./$1\"" -e "\`./$1\`" "${importers[@]}"
           }
 
           for entry in "$dist"/*; do
