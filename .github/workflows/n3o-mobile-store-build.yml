@@ -7,6 +7,12 @@ on:
         description: The mobile app's product ID, which names the jobs.
         type: string
         required: true
+      artifact-key:
+        description: >-
+          Names this call's artifacts, so that two calls in one run, such as two apps of one
+          product, never share one. Defaults to the product.
+        type: string
+        default: ""
       app-path:
         description: The Capacitor project.
         type: string
@@ -350,7 +356,7 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: n3o-mobile-store-build-bundle-${{ inputs.product }}
+          name: n3o-mobile-store-build-${{ inputs.artifact-key || inputs.product }}-bundle
           path: ${{ steps.bundle.outputs.source }}/${{ inputs.app-path }}/${{ inputs.output-path }}
           include-hidden-files: true
           if-no-files-found: error
@@ -413,7 +419,7 @@ jobs:
 
       - uses: actions/download-artifact@v8
         with:
-          name: n3o-mobile-store-build-bundle-${{ inputs.product }}
+          name: n3o-mobile-store-build-${{ inputs.artifact-key || inputs.product }}-bundle
           path: ${{ inputs.app-path }}/${{ inputs.output-path }}
 
       - if: inputs.native-artifact != ''
@@ -498,7 +504,7 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: n3o-mobile-store-build-result-${{ inputs.product }}-ios-${{ matrix.twin.ios.bundleId }}
+          name: n3o-mobile-store-build-${{ inputs.artifact-key || inputs.product }}-result-ios-${{ matrix.twin.ios.bundleId }}
           path: ${{ runner.temp }}/result/result.json
           retention-days: 1
 
@@ -557,7 +563,7 @@ jobs:
 
       - uses: actions/download-artifact@v8
         with:
-          name: n3o-mobile-store-build-bundle-${{ inputs.product }}
+          name: n3o-mobile-store-build-${{ inputs.artifact-key || inputs.product }}-bundle
           path: ${{ inputs.app-path }}/${{ inputs.output-path }}
 
       - if: inputs.native-artifact != ''
@@ -640,7 +646,7 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: n3o-mobile-store-build-result-${{ inputs.product }}-android-${{ matrix.twin.android.packageName }}
+          name: n3o-mobile-store-build-${{ inputs.artifact-key || inputs.product }}-result-android-${{ matrix.twin.android.packageName }}
           path: ${{ runner.temp }}/result/result.json
           retention-days: 1
 
@@ -656,7 +662,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          pattern: n3o-mobile-store-build-result-${{ inputs.product }}-*
+          pattern: n3o-mobile-store-build-${{ inputs.artifact-key || inputs.product }}-result-*
           path: ${{ runner.temp }}/results
 
       - id: report
