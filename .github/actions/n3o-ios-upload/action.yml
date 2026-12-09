@@ -134,7 +134,15 @@ runs:
         PLIST
 
         status=0
-        perl -e 'alarm shift @ARGV; exec @ARGV or die "exec: $!\n"' "$((EXPORT_MINUTES * 60))" \
+        perl -e '
+          my $seconds = shift;
+          my $pid = fork // die "fork: $!\n";
+          if (!$pid) { setpgrp; exec @ARGV or die "exec: $!\n" }
+          $SIG{ALRM} = sub { kill TERM => -$pid; sleep 10; kill KILL => -$pid; exit 142 };
+          alarm $seconds;
+          waitpid $pid, 0;
+          exit($? & 127 ? 128 + ($? & 127) : $? >> 8);
+        ' "$((EXPORT_MINUTES * 60))" \
           xcodebuild -exportArchive \
           -archivePath "$ARCHIVE_PATH" \
           -exportPath "$work/export" \
