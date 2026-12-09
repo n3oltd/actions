@@ -70,7 +70,7 @@ jobs:
           echo "RENOVATE_HOST_RULES=$rules" >> "$GITHUB_ENV"
           echo "host rules: github packages$([ -n "${ACR_USERNAME:-}" ] && echo ' + n3oltd.azurecr.io')"
 
-      - uses: renovatebot/github-action@v48.0.1
+      - uses: renovatebot/github-action@v48.0.2
         with:
           token: ${{ secrets.token }}
           renovate-version: 45.14.1
