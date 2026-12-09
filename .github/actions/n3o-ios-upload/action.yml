@@ -34,6 +34,10 @@ inputs:
     description: An internal TestFlight group to distribute a preview build to after processing.
     required: false
     default: ''
+  export-minutes:
+    description: How long the export may run before it is stopped and the build fails.
+    required: false
+    default: '15'
   wait-minutes:
     description: How long to wait for App Store Connect to list an uploaded build.
     required: false
@@ -68,6 +72,7 @@ runs:
         KEY_FILE: ${{ inputs.key-file }}
         KEY_ID_FILE: ${{ inputs.key-id-file }}
         ISSUER_ID_FILE: ${{ inputs.issuer-id-file }}
+        EXPORT_MINUTES: ${{ inputs.export-minutes }}
         WAIT_MINUTES: ${{ inputs.wait-minutes }}
         TESTFLIGHT_GROUP: ${{ inputs.testflight-group }}
         DRY_RUN: ${{ inputs.dry-run }}
@@ -78,6 +83,8 @@ runs:
         ASC_KEY_ID=$(< "$KEY_ID_FILE")
         ASC_ISSUER_ID=$(< "$ISSUER_ID_FILE")
         export ASC_KEY_ID ASC_ISSUER_ID
+        echo "::add-mask::$ASC_KEY_ID"
+        echo "::add-mask::$ASC_ISSUER_ID"
 
         umask 077
         work=$(mktemp -d "$RUNNER_TEMP/n3o-ios-upload.XXXXXX")
@@ -127,7 +134,8 @@ runs:
         PLIST
 
         status=0
-        xcodebuild -exportArchive \
+        perl -e 'alarm shift @ARGV; exec @ARGV or die "exec: $!\n"' "$((EXPORT_MINUTES * 60))" \
+          xcodebuild -exportArchive \
           -archivePath "$ARCHIVE_PATH" \
           -exportPath "$work/export" \
           -exportOptionsPlist "$work/ExportOptions.plist" \
@@ -142,8 +150,16 @@ runs:
         rm -f "$work/export/Packaging.log"
 
         if [ "$status" -ne 0 ]; then
+          echo "The export log's last 60 lines:"
+          tail -n 60 "$work/export.log"
           grep -E 'error:|\*\* EXPORT FAILED' "$work/export.log" | tee -a "$GITHUB_STEP_SUMMARY" || true
-          echo "::error::$BUNDLE_ID $version did not export"
+
+          if [ "$status" -eq 142 ]; then
+            echo "::error::$BUNDLE_ID $version was still exporting after $EXPORT_MINUTES minutes, so the export was stopped"
+          else
+            echo "::error::$BUNDLE_ID $version did not export"
+          fi
+
           exit 1
         fi
 
