@@ -5,6 +5,8 @@ import { setTimeout as sleep } from "node:timers/promises";
 const [command, bundleId, marketingVersion, buildNumber, waitMinutes, testflightGroup] = process.argv.slice(2);
 const { ASC_KEY_FILE, ASC_KEY_ID, ASC_ISSUER_ID } = process.env;
 
+const ATTEMPTS = 4;
+
 function base64Url(value) {
   return Buffer.from(value).toString("base64url");
 }
@@ -13,7 +15,7 @@ function token() {
   const now = Math.floor(Date.now() / 1000);
   const header = base64Url(JSON.stringify({ alg: "ES256", kid: ASC_KEY_ID, typ: "JWT" }));
   const payload = base64Url(
-    JSON.stringify({ iss: ASC_ISSUER_ID, iat: now, exp: now + 600, aud: "appstoreconnect-v1" }),
+    JSON.stringify({ iss: ASC_ISSUER_ID, iat: now - 60, exp: now + 600, aud: "appstoreconnect-v1" }),
   );
   const key = createPrivateKey(readFileSync(ASC_KEY_FILE));
   const signature = sign("sha256", Buffer.from(`${header}.${payload}`), { key, dsaEncoding: "ieee-p1363" });
@@ -28,21 +30,36 @@ async function request(path, query = {}, data) {
     url.searchParams.set(name, value);
   }
 
-  const headers = { authorization: `Bearer ${token()}` };
   const method = data === undefined ? "GET" : "POST";
-  if (data !== undefined) headers["content-type"] = "application/json";
 
-  const response = await fetch(url, {
-    method,
-    headers,
-    body: data === undefined ? undefined : JSON.stringify({ data }),
-  });
+  for (let attempt = 1; ; attempt += 1) {
+    const headers = { authorization: `Bearer ${token()}` };
+    if (data !== undefined) headers["content-type"] = "application/json";
 
-  if (!response.ok) {
-    throw new Error(`${method} ${url.pathname} answered ${response.status}: ${await response.text()}`);
+    const response = await fetch(url, {
+      method,
+      headers,
+      body: data === undefined ? undefined : JSON.stringify({ data }),
+    });
+
+    if (response.ok) {
+      return response.status === 204 ? undefined : (await response.json()).data;
+    }
+
+    const failure = `${method} ${url.pathname} answered ${response.status}: ${await response.text()}`;
+    const retryable =
+      response.status === 401 || response.status === 429 || (method === "GET" && response.status >= 500);
+
+    if (!retryable || attempt === ATTEMPTS) {
+      throw new Error(failure);
+    }
+
+    const retryAfter = Number(response.headers.get("retry-after"));
+    const seconds = retryAfter > 0 ? retryAfter : 2 ** attempt;
+
+    console.error(`${failure}; trying again in ${String(seconds)} s`);
+    await sleep(seconds * 1000);
   }
-
-  return response.status === 204 ? undefined : (await response.json()).data;
 }
 
 async function findApp() {
@@ -103,15 +120,30 @@ if (command === "find") {
   console.log(JSON.stringify(build ?? {}));
 } else if (command === "wait") {
   const deadline = Date.now() + Number(waitMinutes) * 60_000;
-  let build = await findBuild(appId);
+  let build = null;
+  let lastFailure;
+
+  const poll = async () => {
+    try {
+      build = await findBuild(appId);
+      lastFailure = undefined;
+    } catch (error) {
+      lastFailure = error;
+      console.error(`${error.message}; polling again until the wait ends`);
+    }
+  };
+
+  await poll();
 
   while ((!build || (testflightGroup && build.state === "PROCESSING")) && Date.now() < deadline) {
     await sleep(30_000);
-    build = await findBuild(appId);
+    await poll();
   }
 
   if (!build) {
-    throw new Error(`${bundleId} ${marketingVersion} (${buildNumber}) did not appear within ${waitMinutes} minutes`);
+    const reason = lastFailure ? `; the last poll failed: ${lastFailure.message}` : "";
+
+    throw new Error(`${bundleId} ${marketingVersion} (${buildNumber}) did not appear within ${waitMinutes} minutes${reason}`);
   }
 
   if (testflightGroup) await distribute(appId, build);

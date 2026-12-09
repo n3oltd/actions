@@ -3,7 +3,9 @@ description: >-
   Exports an archive signed for App Store Connect with cloud-managed signing, checks the .ipa, and
   uploads it with altool, then waits for App Store Connect to list the build. An app that already
   holds the build number under the marketing version is left alone, so a re-run converges. A dry
-  run exports, checks and validates the .ipa with App Store Connect, and uploads nothing.
+  run exports, checks and validates the .ipa with App Store Connect, and uploads nothing. App Store
+  Connect's API is asked again, with backoff, after a 401, a 429 or a server error on a read, and a
+  poll that fails doesn't end the wait for the build.
 
 inputs:
   archive-path:
