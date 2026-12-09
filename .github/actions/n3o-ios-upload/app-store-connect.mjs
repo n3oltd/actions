@@ -6,6 +6,9 @@ const [command, bundleId, marketingVersion, buildNumber, waitMinutes, testflight
 const { ASC_KEY_FILE, ASC_KEY_ID, ASC_ISSUER_ID } = process.env;
 
 const ATTEMPTS = 4;
+const LONGEST_RETRY_AFTER = 60;
+
+class PassingRefusal extends Error {}
 
 function base64Url(value) {
   return Buffer.from(value).toString("base64url");
@@ -50,12 +53,16 @@ async function request(path, query = {}, data) {
     const retryable =
       response.status === 401 || response.status === 429 || (method === "GET" && response.status >= 500);
 
-    if (!retryable || attempt === ATTEMPTS) {
+    if (!retryable) {
       throw new Error(failure);
     }
 
+    if (attempt === ATTEMPTS) {
+      throw new PassingRefusal(failure);
+    }
+
     const retryAfter = Number(response.headers.get("retry-after"));
-    const seconds = retryAfter > 0 ? retryAfter : 2 ** attempt;
+    const seconds = retryAfter > 0 ? Math.min(retryAfter, LONGEST_RETRY_AFTER) : 2 ** attempt;
 
     console.error(`${failure}; trying again in ${String(seconds)} s`);
     await sleep(seconds * 1000);
@@ -128,6 +135,10 @@ if (command === "find") {
       build = await findBuild(appId);
       lastFailure = undefined;
     } catch (error) {
+      if (!(error instanceof PassingRefusal)) {
+        throw error;
+      }
+
       lastFailure = error;
       console.error(`${error.message}; polling again until the wait ends`);
     }
@@ -140,10 +151,14 @@ if (command === "find") {
     await poll();
   }
 
-  if (!build) {
-    const reason = lastFailure ? `; the last poll failed: ${lastFailure.message}` : "";
+  if (lastFailure) {
+    throw new Error(
+      `${bundleId} ${marketingVersion} (${buildNumber}) could not be read by the end of the ${waitMinutes}-minute wait: ${lastFailure.message}`,
+    );
+  }
 
-    throw new Error(`${bundleId} ${marketingVersion} (${buildNumber}) did not appear within ${waitMinutes} minutes${reason}`);
+  if (!build) {
+    throw new Error(`${bundleId} ${marketingVersion} (${buildNumber}) did not appear within ${waitMinutes} minutes`);
   }
 
   if (testflightGroup) await distribute(appId, build);

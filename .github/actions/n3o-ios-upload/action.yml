@@ -5,7 +5,8 @@ description: >-
   holds the build number under the marketing version is left alone, so a re-run converges. A dry
   run exports, checks and validates the .ipa with App Store Connect, and uploads nothing. App Store
   Connect's API is asked again, with backoff, after a 401, a 429 or a server error on a read, and a
-  poll that fails doesn't end the wait for the build.
+  poll that still meets one of those doesn't end the wait for the build; any other refusal fails at
+  once.
 
 inputs:
   archive-path:
