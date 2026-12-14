@@ -18,6 +18,10 @@ inputs:
   assignees:
     description: Comma-separated logins assigned to each draft.
     required: true
+  reviewers:
+    description: Comma-separated logins asked to review each draft when it is opened.
+    required: false
+    default: ''
   app-id:
     description: n3o-source-sync GitHub App id.
     required: true
@@ -60,6 +64,7 @@ runs:
         CLIENT_REPO: ${{ inputs.client-repo }}
         BRANCH_PREFIX: ${{ inputs.branch-prefix }}
         ASSIGNEES: ${{ inputs.assignees }}
+        REVIEWERS: ${{ inputs.reviewers }}
         CLIENT_TOKEN: ${{ steps.app.outputs.token }}
         CLIENT_BOT_NAME: ${{ steps.client.outputs.bot-name }}
         CLIENT_BOT_EMAIL: ${{ steps.client.outputs.email }}

@@ -7,6 +7,7 @@ const {
   CLIENT_REPO,
   BRANCH_PREFIX: prefix,
   ASSIGNEES,
+  REVIEWERS,
   GITHUB_REPOSITORY,
   CLIENT_TOKEN,
   CLIENT_BOT_NAME,
@@ -148,10 +149,14 @@ async function writeDraft(draft, pull, marker) {
   });
 }
 
-const assignees = (ASSIGNEES ?? "")
-  .split(",")
-  .map((login) => login.trim())
-  .filter(Boolean);
+const logins = (text) =>
+  (text ?? "")
+    .split(",")
+    .map((login) => login.trim())
+    .filter(Boolean);
+
+const assignees = logins(ASSIGNEES);
+const reviewers = logins(REVIEWERS);
 
 const unassigned = (draft) => assignees.some((login) => !draft.assignees?.some((assignee) => assignee.login === login));
 
@@ -161,6 +166,18 @@ async function assign(number, draftNumber) {
     const issue = await request(monorepo, "POST", `issues/${draftNumber}/assignees`, { assignees });
     const missing = assignees.filter((login) => !issue.assignees.some((assignee) => assignee.login === login));
     if (missing.length) throw new Error(`#${draftNumber}: ${missing.join(", ")} could not be assigned`);
+  } catch (error) {
+    failed.push(number);
+    console.log(`::error::${CLIENT_REPO}#${number}: ${error.message}`);
+  }
+}
+
+async function requestReviews(number, draftNumber) {
+  if (!reviewers.length) return;
+  try {
+    const pull = await request(monorepo, "POST", `pulls/${draftNumber}/requested_reviewers`, { reviewers });
+    const missing = reviewers.filter((login) => !pull.requested_reviewers.some((reviewer) => reviewer.login === login));
+    if (missing.length) throw new Error(`#${draftNumber}: ${missing.join(", ")} could not be asked to review`);
   } catch (error) {
     failed.push(number);
     console.log(`::error::${CLIENT_REPO}#${number}: ${error.message}`);
@@ -461,6 +478,7 @@ async function importPull(pull, draft) {
   });
   console.log(`${CLIENT_REPO}#${pull.number}: imported as draft #${created.number}`);
   await assign(pull.number, created.number);
+  await requestReviews(pull.number, created.number);
   return { draft: created.number };
 }
 
