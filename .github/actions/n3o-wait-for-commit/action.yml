@@ -2,7 +2,9 @@ name: n3o wait for commit
 description: >-
   Waits until a site built from the n3o-node image reports, at releaseinfo/v1.0, a commit or a later
   one that descends from it, so a step after a deploy acts on what was deployed even when a newer
-  deploy has already replaced it. Run it after a checkout with fetch-depth 0.
+  deploy has already replaced it. A rebuild of a commit reports the commit its old image did, so a
+  caller that rebuilt passes the build too, and the site must then report that build while it
+  reports the commit. Run it after a checkout with fetch-depth 0.
 
 inputs:
   url:
@@ -12,6 +14,13 @@ inputs:
     description: The commit the site must report, or one that descends from it.
     required: false
     default: ${{ github.sha }}
+  build:
+    description: >-
+      The run number a rebuild of the commit was built in. Set, a site reporting the commit itself
+      must also report a buildVersion ending in .<build>; a later commit passes without it. Empty
+      waits on the commit alone.
+    required: false
+    default: ''
   timeout-minutes:
     description: How long to wait before failing the step.
     required: false
@@ -30,6 +39,7 @@ runs:
       env:
         URL: ${{ inputs.url }}
         COMMIT: ${{ inputs.commit }}
+        BUILD: ${{ inputs.build }}
         TIMEOUT_MINUTES: ${{ inputs.timeout-minutes }}
       run: |
         set -euo pipefail
@@ -39,20 +49,29 @@ runs:
           exit 1
         fi
 
+        if [ -n "$BUILD" ] && [[ ! "$BUILD" =~ ^[0-9]+$ ]]; then
+          echo "::error::build must be a run number, got '$BUILD'"
+          exit 1
+        fi
+
+        sha=$(git rev-parse "$COMMIT^{commit}")
         releaseinfo="${URL%/}/releaseinfo/v1.0"
         deadline=$((SECONDS + TIMEOUT_MINUTES * 60))
+        wanted="$COMMIT or a later commit${BUILD:+, and build $BUILD while it reports $COMMIT}"
 
-        until served=$(curl -fsS --max-time 10 "$releaseinfo" \
-            | grep -o '"commit":"[0-9a-f]*"' | cut -d '"' -f 4) \
+        until release=$(curl -fsS --max-time 10 "$releaseinfo") \
+          && served=$(grep -o '"commit":"[0-9a-f]*"' <<< "$release" | cut -d '"' -f 4) \
           && [ -n "$served" ] \
           && git fetch --quiet origin "$served" \
-          && git merge-base --is-ancestor "$COMMIT" "$served"; do
+          && git merge-base --is-ancestor "$sha" "$served" \
+          && { [ -z "$BUILD" ] || [ "$served" != "$sha" ] \
+            || grep -q "\"buildVersion\":\"[^\"]*\.$BUILD\"" <<< "$release"; }; do
           if [ "$SECONDS" -ge "$deadline" ]; then
-            echo "::error::$releaseinfo does not report $COMMIT or a later commit after $TIMEOUT_MINUTES minutes"
+            echo "::error::$releaseinfo does not report $wanted after $TIMEOUT_MINUTES minutes"
             exit 1
           fi
           sleep 10
         done
 
-        echo "$releaseinfo reports $served"
+        echo "$releaseinfo reports $served${BUILD:+, build $(grep -o '"buildVersion":"[^"]*"' <<< "$release" | cut -d '"' -f 4)}"
         echo "commit=$served" >> "$GITHUB_OUTPUT"
