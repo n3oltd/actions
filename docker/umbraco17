@@ -1,3 +1,5 @@
+FROM node:26.15.0-slim AS node
+
 ########################
 ### base
 ########################
@@ -26,12 +28,16 @@ WORKDIR /src
 
 ENV PROJECT=${PROJECT}
 
+COPY --from=node /usr/local/bin/ /usr/local/bin/
+COPY --from=node /usr/local/lib/node_modules/ /usr/local/lib/node_modules/
+
 COPY . .
 
 # Monorepo callers build with the repo root as the context and pass PROJECT_PATH (the project
 # directory, context-relative); single-repo callers build with the project's parent as the context
 # and pass PROJECT only, so PROJECT_PATH defaults to PROJECT.
-RUN cd "/src/${PROJECT_PATH:-$PROJECT}" \
+RUN --mount=type=secret,id=sixlabors_license,env=SixLaborsLicenseKey \
+    cd "/src/${PROJECT_PATH:-$PROJECT}" \
  && dotnet build --configuration Release --output /build /p:Version=${VERSION:-1.0.0} /p:SourceRevisionId=${SOURCE_REVISION_ID}
 
 ########################
@@ -44,7 +50,8 @@ ARG PROJECT_PATH
 ARG VERSION
 ARG SOURCE_REVISION_ID
 
-RUN cd "/src/${PROJECT_PATH:-$PROJECT}" \
+RUN --mount=type=secret,id=sixlabors_license,env=SixLaborsLicenseKey \
+    cd "/src/${PROJECT_PATH:-$PROJECT}" \
  && dotnet publish "${PROJECT}.csproj" --configuration Release --output /publish /p:Version=${VERSION:-1.0.0} /p:SourceRevisionId=${SOURCE_REVISION_ID}
 
 ########################
