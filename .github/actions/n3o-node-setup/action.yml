@@ -15,7 +15,7 @@ inputs:
     description: npm scope bound to the registry.
     required: false
   token:
-    description: Resolves the Node version manifest. npm registry auth reads NODE_AUTH_TOKEN, and npm.pqina.nl's PQINA_NPM_TOKEN, from each npm step's env.
+    description: Resolves the Node version manifest. npm registry auth reads NODE_AUTH_TOKEN from each npm step's env, and pnpm's auth for npm.pqina.nl reads PQINA_NPM_TOKEN.
     required: false
   cache:
     description: Package manager whose global cache to restore.
