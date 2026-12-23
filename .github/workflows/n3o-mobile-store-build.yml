@@ -144,6 +144,9 @@ on:
       gh-pat:
         description: Reads the n3oltd npm packages.
         required: true
+      pqina-npm-token:
+        description: Reads the pqina npm packages. Needed by a repository that installs them.
+        required: false
       deployments-read-token:
         description: Reads the n3oltd/deployments release records.
         required: true
@@ -339,6 +342,7 @@ jobs:
       - name: install
         env:
           NODE_AUTH_TOKEN: ${{ secrets.gh-pat }}
+          PQINA_NPM_TOKEN: ${{ secrets.pqina-npm-token }}
           INSTALL_COMMAND: ${{ inputs.install-command }}
         run: bash -c "$INSTALL_COMMAND"
 
@@ -361,6 +365,7 @@ jobs:
         working-directory: ${{ steps.bundle.outputs.source }}
         env:
           NODE_AUTH_TOKEN: ${{ secrets.gh-pat }}
+          PQINA_NPM_TOKEN: ${{ secrets.pqina-npm-token }}
           INSTALL_COMMAND: ${{ inputs.install-command }}
         run: bash -c "$INSTALL_COMMAND"
 
@@ -414,6 +419,7 @@ jobs:
       - name: install
         env:
           NODE_AUTH_TOKEN: ${{ secrets.gh-pat }}
+          PQINA_NPM_TOKEN: ${{ secrets.pqina-npm-token }}
           INSTALL_COMMAND: ${{ inputs.install-command }}
         run: bash -c "$INSTALL_COMMAND"
 
@@ -502,6 +508,7 @@ jobs:
       - name: install
         env:
           NODE_AUTH_TOKEN: ${{ secrets.gh-pat }}
+          PQINA_NPM_TOKEN: ${{ secrets.pqina-npm-token }}
           INSTALL_COMMAND: ${{ inputs.install-command }}
         run: bash -c "$INSTALL_COMMAND"
 
@@ -648,6 +655,7 @@ jobs:
       - name: install
         env:
           NODE_AUTH_TOKEN: ${{ secrets.gh-pat }}
+          PQINA_NPM_TOKEN: ${{ secrets.pqina-npm-token }}
           INSTALL_COMMAND: ${{ inputs.install-command }}
         run: bash -c "$INSTALL_COMMAND"
 

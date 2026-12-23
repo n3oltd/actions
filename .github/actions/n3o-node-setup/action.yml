@@ -15,7 +15,7 @@ inputs:
     description: npm scope bound to the registry.
     required: false
   token:
-    description: Resolves the Node version manifest. npm registry auth reads NODE_AUTH_TOKEN from each npm step's env.
+    description: Resolves the Node version manifest. npm registry auth reads NODE_AUTH_TOKEN, and npm.pqina.nl's PQINA_NPM_TOKEN, from each npm step's env.
     required: false
   cache:
     description: Package manager whose global cache to restore.
@@ -51,3 +51,8 @@ runs:
         token: ${{ inputs.token || (github.server_url == 'https://github.com' && github.token) || '' }}
         cache: ${{ inputs.cache }}
         cache-dependency-path: ${{ inputs.cache-dependency-path }}
+    # setup-node ends its file without a newline, and pnpm warns of an unset variable that has no
+    # default.
+    - if: inputs.registry-url != ''
+      shell: bash
+      run: printf '\n%s\n' '//npm.pqina.nl/:_authToken=${PQINA_NPM_TOKEN:-}' >> "$NPM_CONFIG_USERCONFIG"
