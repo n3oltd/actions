@@ -26,6 +26,9 @@ on:
       acr-password:
         description: The password for acr-username. Required whenever acr-username is passed.
         required: false
+      pqina-npm-token:
+        description: npm.pqina.nl read token, needed by a repository that installs @pqina packages.
+        required: false
 
 concurrency:
   group: renovate-${{ github.repository }}
@@ -48,13 +51,14 @@ jobs:
           TOKEN: ${{ secrets.token }}
           ACR_USERNAME: ${{ secrets.acr-username }}
           ACR_PASSWORD: ${{ secrets.acr-password }}
+          PQINA_NPM_TOKEN: ${{ secrets.pqina-npm-token }}
         run: |
           set -euo pipefail
           if [ -n "${ACR_USERNAME:-}" ] && [ -z "${ACR_PASSWORD:-}" ]; then
             echo "::error::acr-username was passed without acr-password"
             exit 1
           fi
-          rules=$(ACR_USERNAME="${ACR_USERNAME:-}" ACR_PASSWORD="${ACR_PASSWORD:-}" TOKEN="$TOKEN" python3 -c '
+          rules=$(ACR_USERNAME="${ACR_USERNAME:-}" ACR_PASSWORD="${ACR_PASSWORD:-}" PQINA_NPM_TOKEN="${PQINA_NPM_TOKEN:-}" TOKEN="$TOKEN" python3 -c '
           import json, os
           t = os.environ["TOKEN"]
           rules = [
@@ -65,10 +69,13 @@ jobs:
             rules.append({"matchHost": "n3oltd.azurecr.io", "hostType": "docker",
                           "username": os.environ["ACR_USERNAME"],
                           "password": os.environ["ACR_PASSWORD"]})
+          if os.environ["PQINA_NPM_TOKEN"]:
+            rules.append({"matchHost": "npm.pqina.nl", "hostType": "npm",
+                          "token": os.environ["PQINA_NPM_TOKEN"]})
           print(json.dumps(rules))')
           echo "::add-mask::$rules"
           echo "RENOVATE_HOST_RULES=$rules" >> "$GITHUB_ENV"
-          echo "host rules: github packages$([ -n "${ACR_USERNAME:-}" ] && echo ' + n3oltd.azurecr.io')"
+          echo "host rules: github packages$([ -n "${ACR_USERNAME:-}" ] && echo ' + n3oltd.azurecr.io')$([ -n "${PQINA_NPM_TOKEN:-}" ] && echo ' + npm.pqina.nl')"
 
       - uses: renovatebot/github-action@v48.0.4
         with:

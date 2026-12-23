@@ -50,6 +50,9 @@ export NPM_CONFIG_USERCONFIG=/npmauth/npmrc
 {
   printf '@n3oltd:registry=https://npm.pkg.github.com\n'
   printf '//npm.pkg.github.com/:_authToken=%s\n' "$GH_PAT"
+  if [ -f /run/secrets/pqina_npm_token ]; then
+    printf '//npm.pqina.nl/:_authToken=%s\n' "$(cat /run/secrets/pqina_npm_token)"
+  fi
 } > "$NPM_CONFIG_USERCONFIG"
 
 install_pnpm() {
@@ -83,7 +86,8 @@ RUNBUILD
 RUN chmod +x /usr/local/bin/run-build
 
 ENV PACKAGE=${PACKAGE} BUILD_SCRIPT=${BUILD_SCRIPT}
-RUN --mount=type=secret,id=github_token,required=true --mount=type=tmpfs,target=/npmauth install-deps
+RUN --mount=type=secret,id=github_token,required=true --mount=type=secret,id=pqina_npm_token \
+    --mount=type=tmpfs,target=/npmauth install-deps
 
 # No ENV line: an ARG alone leaves a name nobody passed absent from the environment, where an
 # ENV would materialise it as empty and defeat the app's own default. A NEXT_PUBLIC_ name is one
