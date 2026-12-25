@@ -1,6 +1,6 @@
 {
   "private": true,
   "dependencies": {
-    "@capgo/cli": "8.130.1"
+    "@capgo/cli": "8.132.3"
   }
 }
