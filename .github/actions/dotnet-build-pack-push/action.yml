@@ -6,8 +6,7 @@ description: >-
 
 inputs:
   dotnet-version:
-    description: .NET SDK version to set up
-    default: 10.x
+    description: .NET SDK versions to install on GitHub-hosted runners. Defaults to the shared SDK versions.
 
   setup-node:
     description: >-

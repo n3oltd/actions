@@ -1,11 +1,10 @@
 name: n3o dotnet setup
-description: Central .NET SDK setup — uses the baked-in SDK on self-hosted runners, installs via setup-dotnet on GitHub-hosted.
+description: Central .NET SDK setup using the baked-in SDKs on self-hosted runners and setup-dotnet on GitHub-hosted runners.
 
 inputs:
   dotnet-version:
-    description: .NET SDK version to install on GitHub-hosted runners (self-hosted uses the baked-in SDK)
+    description: .NET SDK versions to install on GitHub-hosted runners, one per line. Defaults to .NET 10 and .NET 11.
     required: false
-    default: '10.x'
 
 runs:
   using: "composite"
@@ -32,8 +31,12 @@ runs:
           exit 1
         fi
 
-    - name: Install .NET SDK (GitHub-hosted)
+    - name: Install .NET SDKs (GitHub-hosted)
       if: runner.environment == 'github-hosted'
       uses: actions/setup-dotnet@v6
+      env:
+        N3O_DEFAULT_DOTNET_VERSIONS: |
+          10.x
+          11.x
       with:
-        dotnet-version: ${{ inputs.dotnet-version }}
+        dotnet-version: ${{ inputs.dotnet-version || env.N3O_DEFAULT_DOTNET_VERSIONS }}

@@ -21,9 +21,8 @@ inputs:
     required: false
     default: ''
   dotnet-version:
-    description: .NET SDK version to install
+    description: .NET SDK versions to install on GitHub-hosted runners. Defaults to the shared SDK versions.
     required: false
-    default: '10.x'
 
 runs:
   using: "composite"
