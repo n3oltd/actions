@@ -14,9 +14,8 @@ on:
         default: ubuntu-latest
 
       dotnet-version:
-        description: .NET SDK version to set up
+        description: .NET SDK versions to install on GitHub-hosted runners. Defaults to the shared SDK versions.
         type: string
-        default: 10.x
 
       setup-node:
         description: >-
