@@ -3,7 +3,7 @@ ARG VARIANT=base
 ########################
 ### base
 ########################
-FROM mcr.microsoft.com/dotnet/aspnet:10.0.16-noble AS base
+FROM mcr.microsoft.com/dotnet/aspnet:11.0.1-resolute AS base
 
 RUN sed -i \
         -e 's#http://archive.ubuntu.com/ubuntu/#http://azure.archive.ubuntu.com/ubuntu/#' \
@@ -17,7 +17,7 @@ WORKDIR /app
 ########################
 ### build
 ########################
-FROM mcr.microsoft.com/dotnet/sdk:10.0-noble AS build
+FROM mcr.microsoft.com/dotnet/sdk:11.0-resolute AS build
 
 RUN sed -i \
         -e 's#http://archive.ubuntu.com/ubuntu/#http://azure.archive.ubuntu.com/ubuntu/#' \
@@ -133,7 +133,7 @@ ARG PRINCE_OPTION_ID
 RUN echo "yes" | apt install ttf-mscorefonts-installer --assume-yes
 RUN apt-get install --assume-yes wget ghostscript gdebi fontconfig
 
-ENV PRINCE=prince_16.2-1_ubuntu24.04_amd64
+ENV PRINCE=prince_16.2-1_ubuntu26.04_amd64
 ENV PRINCE_DEB=$PRINCE.deb
 RUN wget https://www.princexml.com/download/$PRINCE_DEB && gdebi -n $PRINCE_DEB && rm -r $PRINCE_DEB
 
