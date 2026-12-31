@@ -1,7 +1,7 @@
 ########################
 ### base
 ########################
-FROM ghcr.io/zammad/zammad:7.3.1-0066@sha256:97b461b3c3a2de0662779108276f77a89f4eb42c998e0f8889131e72f4883d7a AS base
+FROM ghcr.io/zammad/zammad:7.3.1-0070@sha256:3783775431fd0509d3d43ea5e14a1052e0e58838bfc90f9ef64421c552c02d31 AS base
 
 ########################
 ### final
