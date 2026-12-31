@@ -10,6 +10,6 @@ uvicorn==0.58.0
 python-multipart==0.0.37
 mysql-connector-python==26.10.0
 pillow==13.0.0
-numpy==2.5.5
+numpy==2.6.0
 requests==2.34.2
 sentencepiece==0.2.3
